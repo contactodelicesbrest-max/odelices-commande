@@ -8,6 +8,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
+import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -105,7 +106,16 @@ public class MainActivity extends Activity {
         /** Enregistre le fichier dans Téléchargements puis ouvre le menu de partage. */
         @JavascriptInterface
         public String exportFile(String fileName, String mimeType, String content) {
-            byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+            return exportBytes(fileName, mimeType, content.getBytes(StandardCharsets.UTF_8));
+        }
+
+        /** Même chose pour un fichier binaire (PDF, Excel) transmis en base64. */
+        @JavascriptInterface
+        public String exportBase64(String fileName, String mimeType, String base64) {
+            return exportBytes(fileName, mimeType, Base64.decode(base64, Base64.DEFAULT));
+        }
+
+        private String exportBytes(String fileName, String mimeType, byte[] bytes) {
             String savedMsg = "";
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -143,7 +153,12 @@ public class MainActivity extends Activity {
                 final String msg = savedMsg;
                 runOnUiThread(() -> {
                     if (!msg.isEmpty()) Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show();
-                    startActivity(Intent.createChooser(send, "Envoyer " + fileName));
+                    Intent view = new Intent(Intent.ACTION_VIEW);
+                    view.setDataAndType(shareUri, mimeType);
+                    view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    Intent chooser = Intent.createChooser(send, "Ouvrir ou envoyer " + fileName);
+                    chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{view});
+                    startActivity(chooser);
                 });
                 return "ok";
             } catch (Exception e) {

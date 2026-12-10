@@ -336,22 +336,24 @@ const VUES = {
     const l = pertesDuMois();
     const R = recap(l);
     $('#vue').innerHTML = `
-      <div class="carte"><h3>Export comptable – ${nomMois(mois)}</h3>
-        <p class="note">${l.length} ligne(s) · ${eur(R.total.ttc)} TTC · coût ${eur(R.total.cout)}<br>
-        Fichiers CSV (séparateur « ; », décimales « , ») lisibles par Excel, LibreOffice et les logiciels comptables.
-        Le fichier est enregistré dans <b>Téléchargements/ODelices</b> puis vous pouvez l'envoyer (mail, WhatsApp, Drive…).</p>
+      <div class="carte"><h3>Exports – ${nomMois(mois)}</h3>
+        <p class="note">${l.length} perte(s) · valeur de vente ${eur(R.total.ttc)} · coût réel ${eur(R.total.cout)}<br>
+        Le fichier est enregistré dans <b>Téléchargements/ODelices</b>, puis vous pouvez l'envoyer (mail, WhatsApp, Drive…).</p>
       </div>
-      <button class="btn r" id="exDetail">📄 Journal détaillé du mois<small>une ligne par perte, avec HT / TVA / TTC / coût</small></button>
-      <button class="btn n" id="exRecap">📊 Récapitulatif du mois<small>totaux par TVA, catégorie, motif, produit</small></button>
-      <button class="btn j" id="exAnnee">🗓️ Récapitulatif annuel ${mois.slice(0, 4)}<small>un total par mois</small></button>
+      <button class="btn r" id="exPdf">📄 Rapport PDF du mois<small>clair et facile à lire : chiffres clés, tableaux, détail jour par jour</small></button>
+      <button class="btn n" id="exXlsx">📊 Fichier Excel du mois<small>pour le comptable : onglet Résumé + onglet Détail avec totaux</small></button>
+      <button class="btn j" id="exAnnee">🗓️ Excel de l'année ${mois.slice(0, 4)}<small>un total par mois</small></button>
+      <button class="btn b" id="exCsv" style="font-size:14px;padding:10px">Format brut CSV<small>seulement si un logiciel comptable le demande</small></button>
       <div class="carte" style="margin-top:16px"><h3>Sauvegarde</h3>
         <p class="note">Les données restent sur cette tablette. Faites une sauvegarde régulièrement (et avant de changer d'appareil).</p>
         <button class="btn b" id="exBackup">💾 Exporter une sauvegarde complète</button>
         <button class="btn b" id="imBackup">📥 Restaurer une sauvegarde</button>
       </div>`;
-    $('#exDetail').onclick = () => { if (!l.length) return toast('Aucune perte ce mois-ci'); exporter(`Pertes_${mois}_journal.csv`, csvDetail(l)); };
-    $('#exRecap').onclick = () => { if (!l.length) return toast('Aucune perte ce mois-ci'); exporter(`Pertes_${mois}_recap.csv`, csvRecap(l, R)); };
-    $('#exAnnee').onclick = () => exporter(`Pertes_${mois.slice(0, 4)}_annuel.csv`, csvAnnuel(mois.slice(0, 4)));
+    const vide = () => { if (!l.length) { toast('Aucune perte ce mois-ci'); return true; } };
+    $('#exPdf').onclick = e => { if (!vide()) lancer(e.currentTarget, () => exportPdf(l)); };
+    $('#exXlsx').onclick = e => { if (!vide()) lancer(e.currentTarget, () => exportExcel(l)); };
+    $('#exAnnee').onclick = e => lancer(e.currentTarget, () => exportExcelAnnee(mois.slice(0, 4)));
+    $('#exCsv').onclick = () => { if (!vide()) exporter(`Pertes_${mois}_brut.csv`, csvDetail(l)); };
     $('#exBackup').onclick = () => exporter(`ODelices_pertes_sauvegarde_${auj()}.json`,
       JSON.stringify({ app: 'odelices-pertes', version: 1, date: new Date().toISOString(), produits, pertes, reglages }, null, 1), 'application/json');
     $('#imBackup').onclick = () => $('#fichierImport').click();
@@ -539,57 +541,311 @@ function csvDetail(l) {
   return csv(lignes);
 }
 
-function csvRecap(l, R) {
-  const L = [];
-  const dates = l.map(e => e.date).sort();
-  L.push([reglages.etab]); L.push(['Récapitulatif des pertes', nomMois(mois)]);
-  L.push(['Période', `du ${dateFr(mois + '-01')} au ${dateFr(mois + '-' + String(new Date(+mois.slice(0, 4), +mois.slice(5), 0).getDate()).padStart(2, '0'))}`]);
-  L.push(['Édité le', new Date().toLocaleString('fr-FR')]); L.push(['Nombre de saisies', l.length]);
-  L.push([]);
-  L.push(['TOTAUX PAR TAUX DE TVA (valeur de vente)']);
-  L.push(['Taux TVA %', 'Base HT', 'TVA', 'TTC', 'Coût de revient HT']);
-  for (const [k, x] of Object.entries(R.parTva).sort((a, b) => +a[0] - +b[0])) L.push([num(+k), num(x.ht), num(x.tva), num(x.ttc), num(x.cout)]);
-  L.push(['TOTAL', num(R.total.ht), num(R.total.tva), num(R.total.ttc), num(R.total.cout)]);
-  const bloc = (titre, obj) => {
-    L.push([]); L.push([titre]); L.push(['Libellé', 'Quantité', 'Vente HT', 'TVA', 'Vente TTC', 'Coût de revient HT']);
-    for (const [k, x] of Object.entries(obj).sort((a, b) => b[1].ttc - a[1].ttc || b[1].cout - a[1].cout))
-      L.push([k, num(x.qte), num(x.ht), num(x.tva), num(x.ttc), num(x.cout)]);
-  };
-  bloc('PAR CATÉGORIE', R.parCat);
-  bloc('PAR MOTIF', R.parMotif);
-  bloc('PAR PRODUIT', R.parProduit);
-  L.push([]);
-  L.push(['Note', `Coût de revient : coût réel saisi, sinon estimé à ${reglages.tauxCout} % du prix de vente HT. Matières premières valorisées au coût d'achat HT.`]);
-  return csv(L);
-}
-
-function csvAnnuel(annee) {
-  const L = [[reglages.etab], ['Récapitulatif annuel des pertes', annee], [],
-    ['Mois', 'Nb saisies', 'Vente HT', 'TVA', 'Vente TTC', 'Coût de revient HT', 'dont Repas personnel (coût)', 'dont Offert client (coût)']];
-  const tot = { n: 0, ht: 0, tva: 0, ttc: 0, cout: 0, rp: 0, of: 0 };
+/* ---------- Données annuelles (mois par mois) ---------- */
+function donneesAnnee(annee) {
+  const lignes = [];
   for (let m = 1; m <= 12; m++) {
     const cle = annee + '-' + String(m).padStart(2, '0');
     const l = pertes.filter(e => e.date.startsWith(cle));
     const R = recap(l);
-    const rp = (R.parMotif['Repas personnel'] || {}).cout || 0, of = (R.parMotif['Offert client'] || {}).cout || 0;
-    L.push([nomMois(cle), l.length, num(R.total.ht), num(R.total.tva), num(R.total.ttc), num(R.total.cout), num(rp), num(of)]);
-    tot.n += l.length; tot.ht += R.total.ht; tot.tva += R.total.tva; tot.ttc += R.total.ttc; tot.cout += R.total.cout; tot.rp += rp; tot.of += of;
+    lignes.push({ cle, nom: nomMois(cle), n: l.length, ...R.total,
+      rp: (R.parMotif['Repas personnel'] || {}).cout || 0, of: (R.parMotif['Offert client'] || {}).cout || 0 });
   }
-  L.push(['TOTAL', tot.n, num(tot.ht), num(tot.tva), num(tot.ttc), num(tot.cout), num(tot.rp), num(tot.of)]);
-  return csv(L);
+  return lignes;
 }
 
+/* ---------- Chargement des bibliothèques (au premier export seulement) ---------- */
+const libsChargees = {};
+function chargerLib(src) {
+  return libsChargees[src] = libsChargees[src] || new Promise((ok, ko) => {
+    const s = document.createElement('script'); s.src = src; s.onload = ok;
+    s.onerror = () => ko(new Error('chargement de ' + src)); document.head.appendChild(s);
+  });
+}
+
+/* Libellés lisibles */
+const nomLigne = e => e.nom + (e.variante ? ' (' + e.variante + ')' : '');
+const qteTxt = (q, e) => { const u = e && e.cat === 'Matières premières' ? (produits.find(p => p.name === e.nom && p.cat === e.cat) || {}).unite : '';
+  return String(r2(q)).replace('.', ',') + (u && u !== 'pièce' ? ' ' + u : ''); };
+const pct = (a, b) => b ? Math.round(a / b * 100) + ' %' : '';
+const dernierJour = m => String(new Date(+m.slice(0, 4), +m.slice(5), 0).getDate()).padStart(2, '0');
+
+/* ======================= RAPPORT PDF ======================= */
+async function exportPdf(l) {
+  await chargerLib('lib/jspdf.umd.min.js');
+  await chargerLib('lib/jspdf.plugin.autotable.min.js');
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const W = 210, M = 14;
+  // jsPDF ne connaît pas les espaces fines du format français
+  const e2 = n => eur(n).replace(/[  ]/g, ' ');
+  const R = recap(l);
+  const ROUGE = [198, 40, 40], JAUNE = [246, 197, 16], NOIR = [26, 26, 26], GRIS = [110, 110, 110];
+
+  // Bandeau
+  doc.setFillColor(...ROUGE); doc.rect(0, 0, W, 30, 'F');
+  doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(20);
+  doc.text(reglages.etab.toUpperCase(), M, 13);
+  doc.setTextColor(...JAUNE); doc.setFontSize(13);
+  doc.text('RAPPORT DES PERTES  -  ' + nomMois(mois).toUpperCase(), M, 22);
+  doc.setTextColor(255); doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
+  doc.text(`Du ${dateFr(mois + '-01')} au ${dateFr(mois + '-' + dernierJour(mois))}`, W - M, 13, { align: 'right' });
+  doc.text('Édité le ' + new Date().toLocaleDateString('fr-FR'), W - M, 22, { align: 'right' });
+
+  // Trois chiffres clés
+  const boites = [
+    ['Valeur perdue', '(prix de vente TTC)', e2(R.total.ttc), ROUGE],
+    ['Coût réel pour le restaurant', '(achats, hors TVA)', e2(R.total.cout), NOIR],
+    ['Nombre de pertes', 'enregistrées', String(l.length), NOIR],
+  ];
+  const bw = (W - 2 * M - 8) / 3;
+  boites.forEach(([t, s, val, c], i) => {
+    const x = M + i * (bw + 4), y = 37;
+    doc.setFillColor(...c); doc.roundedRect(x, y, bw, 26, 3, 3, 'F');
+    doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.text(t, x + 4, y + 7);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.text(s, x + 4, y + 11.5);
+    doc.setTextColor(...(c === ROUGE ? [255, 255, 255] : JAUNE)); doc.setFont('helvetica', 'bold'); doc.setFontSize(17);
+    doc.text(val, x + 4, y + 21.5);
+  });
+
+  // Phrase de synthèse
+  const motifs = Object.entries(R.parMotif).sort((a, b) => (b[1].ttc + b[1].cout) - (a[1].ttc + a[1].cout));
+  const prods = Object.entries(R.parProduit).sort((a, b) => (b[1].ttc + b[1].cout) - (a[1].ttc + a[1].cout));
+  const totVal = R.total.ttc + R.total.cout;
+  let synth = `En ${nomMois(mois)}, ${l.length} perte(s) ont été enregistrées.`;
+  if (motifs.length) synth += ` Le motif principal est « ${motifs[0][0]} » (${pct(motifs[0][1].ttc + motifs[0][1].cout, totVal)} des pertes).`;
+  if (prods.length) synth += ` Le produit le plus perdu est « ${prods[0][0]} » (quantité : ${String(r2(prods[0][1].qte)).replace('.', ',')}).`;
+  doc.setTextColor(...NOIR); doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+  doc.text(doc.splitTextToSize(synth, W - 2 * M), M, 72);
+
+  const styleBase = {
+    theme: 'grid', margin: { left: M, right: M },
+    styles: { font: 'helvetica', fontSize: 9, cellPadding: 2, lineColor: [225, 225, 225], textColor: NOIR },
+    headStyles: { fillColor: NOIR, textColor: JAUNE, fontStyle: 'bold' },
+    footStyles: { fillColor: [255, 243, 205], textColor: NOIR, fontStyle: 'bold' },
+    alternateRowStyles: { fillColor: [252, 250, 243] },
+  };
+  const titre = (t, y) => { doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(...ROUGE); doc.text(t, M, y); };
+  let y = 86;
+  const tableau = (t, head, body, foot, colStyles) => {
+    if (y > 250) { doc.addPage(); y = 20; }
+    titre(t, y);
+    doc.autoTable({ ...styleBase, startY: y + 3, head: [head], body, foot: foot ? [foot] : undefined, columnStyles: colStyles, didParseCell: alignerTout(colStyles) });
+    y = doc.lastAutoTable.finalY + 10;
+  };
+  const droite = { halign: 'right' };
+  // aligne aussi les en-têtes et totaux des colonnes de chiffres à droite
+  const alignerTout = cs => d => { if (cs && cs[d.column.index] && cs[d.column.index].halign) d.cell.styles.halign = cs[d.column.index].halign; };
+  const tri = o => Object.entries(o).sort((a, b) => (b[1].ttc + b[1].cout) - (a[1].ttc + a[1].cout));
+  const valOuTiret = n => n ? e2(n) : '-';
+
+  tableau('Par catégorie', ['Catégorie', 'Quantité', 'Valeur de vente TTC', 'Coût réel'],
+    tri(R.parCat).map(([k, x]) => [k, String(r2(x.qte)).replace('.', ','), valOuTiret(x.ttc), e2(x.cout)]),
+    ['TOTAL', '', e2(R.total.ttc), e2(R.total.cout)], { 1: droite, 2: droite, 3: droite });
+
+  tableau('Par motif', ['Motif', 'Quantité', 'Valeur de vente TTC', 'Coût réel', 'Part'],
+    tri(R.parMotif).map(([k, x]) => [k, String(r2(x.qte)).replace('.', ','), valOuTiret(x.ttc), e2(x.cout), pct(x.ttc + x.cout, totVal)]),
+    null, { 1: droite, 2: droite, 3: droite, 4: droite });
+
+  tableau('Pour le comptable : TVA sur la valeur de vente', ['Taux de TVA', 'Montant HT', 'TVA', 'Montant TTC'],
+    Object.entries(R.parTva).filter(([, x]) => x.ttc).sort((a, b) => +a[0] - +b[0])
+      .map(([k, x]) => [String(k).replace('.', ',') + ' %', e2(x.ht), e2(x.tva), e2(x.ttc)]),
+    ['TOTAL', e2(R.total.ht), e2(R.total.tva), e2(R.total.ttc)], { 1: droite, 2: droite, 3: droite });
+
+  // Détail jour par jour
+  doc.addPage(); y = 20;
+  titre('Détail jour par jour', y);
+  const lt = [...l].sort((a, b) => a.date.localeCompare(b.date) || a.ts - b.ts);
+  doc.autoTable({ ...styleBase, startY: y + 3,
+    head: [['Date', 'Produit', 'Qté', 'Motif', 'Vente TTC', 'Coût réel']],
+    body: lt.map(e => { const v = valeur(e); return [dateFr(e.date).slice(0, 5), nomLigne(e) + (e.note ? '\n' + e.note : ''), qteTxt(e.qte, e), e.motif, valOuTiret(v.ttc), e2(v.cout)]; }),
+    foot: [['TOTAL', '', '', '', e2(R.total.ttc), e2(R.total.cout)]],
+    columnStyles: { 0: { cellWidth: 14 }, 2: { ...droite, cellWidth: 16 }, 4: droite, 5: droite },
+    didParseCell: alignerTout({ 2: droite, 4: droite, 5: droite }),
+  });
+
+  // Notes + pieds de page
+  y = doc.lastAutoTable.finalY + 8;
+  if (y > 270) { doc.addPage(); y = 20; }
+  doc.setFont('helvetica', 'italic'); doc.setFontSize(8); doc.setTextColor(...GRIS);
+  doc.text(doc.splitTextToSize(
+    `Valeur de vente TTC : ce que ces produits auraient rapporté s'ils avaient été vendus (prix de la carte). ` +
+    `Coût réel : ce que ces produits ont coûté au restaurant (achats hors TVA)` +
+    (R.nbEstime ? `, estimé à ${reglages.tauxCout} % du prix de vente HT quand le coût exact n'est pas renseigné.` : '.') +
+    ` Les matières premières n'ont pas de prix de vente : seul leur coût est compté.`, W - 2 * M), M, y);
+  const n = doc.getNumberOfPages();
+  for (let i = 1; i <= n; i++) {
+    doc.setPage(i); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...GRIS);
+    doc.text(`${reglages.etab} - Pertes ${nomMois(mois)}`, M, 290);
+    doc.text(`Page ${i} / ${n}`, W - M, 290, { align: 'right' });
+  }
+  exporterBinaire(`Pertes_${mois}_rapport.pdf`, doc.output('arraybuffer'), 'application/pdf');
+}
+
+/* ======================= FICHIER EXCEL ======================= */
+const XL = {
+  euro: '#,##0.00 "€";-#,##0.00 "€";"-"', rouge: 'FFC62828', jaune: 'FFF6C510', noir: 'FF1A1A1A', creme: 'FFFFF3CD',
+  bord: { style: 'thin', color: { argb: 'FFDDDDDD' } },
+};
+function xlEntete(ws, ligne) {
+  const r = ws.addRow(ligne);
+  r.eachCell(c => { c.font = { bold: true, color: { argb: XL.jaune } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.noir } };
+    c.alignment = { vertical: 'middle', wrapText: true }; });
+  r.height = 30; return r;
+}
+function xlTotal(r) {
+  r.eachCell({ includeEmpty: true }, c => { c.font = { bold: true }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.creme } };
+    c.border = { top: { style: 'medium' } }; });
+}
+function xlTitre(ws, titre, sous) {
+  const t = ws.addRow([titre]); t.font = { bold: true, size: 16, color: { argb: XL.rouge } }; t.height = 24;
+  if (sous) ws.addRow([sous]).font = { italic: true, color: { argb: 'FF6B6B6B' } };
+  ws.addRow([]);
+}
+function xlSection(ws, t) { ws.addRow([]); const r = ws.addRow([t]); r.font = { bold: true, size: 12, color: { argb: XL.rouge } }; }
+function xlBordures(ws) { ws.eachRow(r => r.eachCell(c => { if (!c.border || !c.border.top) c.border = { top: XL.bord, bottom: XL.bord, left: XL.bord, right: XL.bord }; })); }
+const dateXl = d => { const [a, m, j] = d.split('-').map(Number); return new Date(Date.UTC(a, m - 1, j)); };
+
+async function exportExcel(l) {
+  await chargerLib('lib/exceljs.min.js');
+  const wb = new ExcelJS.Workbook(); wb.creator = reglages.etab;
+  const R = recap(l);
+  const tri = o => Object.entries(o).sort((a, b) => (b[1].ttc + b[1].cout) - (a[1].ttc + a[1].cout));
+
+  /* --- Onglet 1 : Résumé --- */
+  const ws = wb.addWorksheet('Résumé', { views: [{ showGridLines: false }] });
+  ws.columns = [{ width: 44 }, { width: 12 }, { width: 22 }, { width: 10 }, { width: 16 }, { width: 10 }];
+  xlTitre(ws, `${reglages.etab} – Pertes de ${nomMois(mois)}`, `Du ${dateFr(mois + '-01')} au ${dateFr(mois + '-' + dernierJour(mois))} · édité le ${new Date().toLocaleDateString('fr-FR')}`);
+  const cles = [
+    ['Valeur perdue (prix de vente TTC)', R.total.ttc, XL.rouge],
+    ['Coût réel pour le restaurant (hors TVA)', R.total.cout, XL.noir],
+    ['Nombre de pertes enregistrées', l.length, XL.noir],
+  ];
+  for (const [t, val, coul] of cles) {
+    const r = ws.addRow([t, val]); r.height = 24;
+    r.getCell(1).font = { bold: true, size: 12 };
+    const c = r.getCell(2); c.font = { bold: true, size: 14, color: { argb: 'FFFFFFFF' } };
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: coul } }; c.alignment = { horizontal: 'right', vertical: 'middle' };
+    if (typeof val === 'number' && t !== 'Nombre de pertes enregistrées') c.numFmt = XL.euro;
+    ws.mergeCells(r.number, 2, r.number, 3);
+  }
+  const bloc = (titre, col0, entrees, total) => {
+    xlSection(ws, titre);
+    xlEntete(ws, [col0, 'Quantité', 'Valeur de vente TTC', 'Part', 'Coût réel']);
+    for (const [k, x] of entrees) {
+      const r = ws.addRow([k, r2(x.qte), r2(x.ttc), (x.ttc + x.cout) / ((R.total.ttc + R.total.cout) || 1), r2(x.cout)]);
+      r.getCell(3).numFmt = XL.euro; r.getCell(5).numFmt = XL.euro; r.getCell(4).numFmt = '0 %';
+    }
+    if (total) { const r = ws.addRow(['TOTAL', r2(R.total.qte), r2(R.total.ttc), 1, r2(R.total.cout)]);
+      r.getCell(3).numFmt = XL.euro; r.getCell(5).numFmt = XL.euro; r.getCell(4).numFmt = '0 %'; xlTotal(r); }
+  };
+  bloc('Par catégorie', 'Catégorie', tri(R.parCat), true);
+  bloc('Par motif', 'Motif', tri(R.parMotif), false);
+  bloc('Les 10 produits les plus perdus', 'Produit', tri(R.parProduit).slice(0, 10), false);
+
+  xlSection(ws, 'Pour le comptable : TVA sur la valeur de vente');
+  xlEntete(ws, ['Taux de TVA', 'Montant HT', 'TVA', 'Montant TTC']);
+  for (const [k, x] of Object.entries(R.parTva).filter(([, x]) => x.ttc).sort((a, b) => +a[0] - +b[0])) {
+    const r = ws.addRow([k.replace('.', ',') + ' %', r2(x.ht), r2(x.tva), r2(x.ttc)]);
+    [2, 3, 4].forEach(i => r.getCell(i).numFmt = XL.euro);
+  }
+  const rt = ws.addRow(['TOTAL', r2(R.total.ht), r2(R.total.tva), r2(R.total.ttc)]);
+  [2, 3, 4].forEach(i => rt.getCell(i).numFmt = XL.euro); xlTotal(rt);
+  ws.addRow([]);
+  const nt = ws.addRow([`Valeur de vente TTC = prix de la carte. Coût réel = coût d'achat hors TVA` +
+    (R.nbEstime ? ` (estimé à ${reglages.tauxCout} % du prix de vente HT quand il n'est pas renseigné).` : '.') +
+    ` Les matières premières n'ont que leur coût.`]);
+  nt.font = { italic: true, size: 9, color: { argb: 'FF6B6B6B' } }; ws.mergeCells(nt.number, 1, nt.number, 6);
+  nt.getCell(1).alignment = { wrapText: true }; nt.height = 30;
+  xlBordures(ws);
+  ws.pageSetup = { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+
+  /* --- Onglet 2 : Détail --- */
+  const wd = wb.addWorksheet('Détail', { views: [{ state: 'frozen', ySplit: 1 }] });
+  wd.columns = [
+    { header: 'Date', width: 11 }, { header: 'Produit', width: 30 }, { header: 'Format', width: 13 },
+    { header: 'Quantité', width: 10 }, { header: 'Unité', width: 8 }, { header: 'Motif', width: 17 },
+    { header: 'Valeur de vente TTC', width: 14 }, { header: 'Coût réel', width: 12 },
+    { header: 'Catégorie', width: 18 }, { header: 'Taux TVA', width: 9 }, { header: 'Vente HT', width: 12 }, { header: 'TVA', width: 10 },
+    { header: 'Coût estimé ?', width: 11 }, { header: 'Note', width: 28 },
+  ];
+  wd.getRow(1).eachCell(c => { c.font = { bold: true, color: { argb: XL.jaune } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XL.noir } };
+    c.alignment = { vertical: 'middle', wrapText: true }; });
+  wd.getRow(1).height = 30;
+  const lt = [...l].sort((a, b) => a.date.localeCompare(b.date) || a.ts - b.ts);
+  for (const e of lt) {
+    const v = valeur(e);
+    const unite = (produits.find(p => p.name === e.nom && p.cat === e.cat) || {}).unite || 'pièce';
+    const r = wd.addRow([dateXl(e.date), e.nom, e.variante, e.qte, unite, e.motif, v.ttc, v.cout, e.cat, e.tva / 100, v.ht, v.tva, v.estime ? 'oui' : 'non', e.note]);
+    r.getCell(1).numFmt = 'dd/mm/yyyy'; [7, 8, 11, 12].forEach(i => r.getCell(i).numFmt = XL.euro); r.getCell(10).numFmt = '0.0 %';
+  }
+  const n = lt.length + 1;
+  const rtd = wd.addRow(['TOTAL', '', '', '', '', '', { formula: `SUM(G2:G${n})`, result: R.total.ttc }, { formula: `SUM(H2:H${n})`, result: R.total.cout },
+    '', '', { formula: `SUM(K2:K${n})`, result: R.total.ht }, { formula: `SUM(L2:L${n})`, result: R.total.tva }]);
+  [7, 8, 11, 12].forEach(i => rtd.getCell(i).numFmt = XL.euro); xlTotal(rtd);
+  wd.autoFilter = { from: 'A1', to: `N${n}` };
+  xlBordures(wd);
+  wd.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '1:1' };
+
+  await envoyerClasseur(wb, `Pertes_${mois}.xlsx`);
+}
+
+async function exportExcelAnnee(annee) {
+  await chargerLib('lib/exceljs.min.js');
+  const wb = new ExcelJS.Workbook(); wb.creator = reglages.etab;
+  const ws = wb.addWorksheet('Année ' + annee, { views: [{ showGridLines: false }] });
+  ws.columns = [{ width: 18 }, { width: 11 }, { width: 18 }, { width: 14 }, { width: 18 }, { width: 14 }, { width: 18 }, { width: 18 }];
+  xlTitre(ws, `${reglages.etab} – Pertes de l'année ${annee}`, 'Édité le ' + new Date().toLocaleDateString('fr-FR'));
+  xlEntete(ws, ['Mois', 'Nb de pertes', 'Valeur de vente TTC', 'dont TVA', 'Valeur de vente HT', 'Coût réel', 'dont repas du personnel (coût)', 'dont offert aux clients (coût)']);
+  const d = donneesAnnee(annee);
+  for (const m of d) {
+    const r = ws.addRow([m.nom, m.n, r2(m.ttc), r2(m.tva), r2(m.ht), r2(m.cout), r2(m.rp), r2(m.of)]);
+    [3, 4, 5, 6, 7, 8].forEach(i => r.getCell(i).numFmt = XL.euro);
+    if (!m.n) r.font = { color: { argb: 'FFAAAAAA' } };
+  }
+  const somme = k => r2(d.reduce((t, m) => t + m[k], 0));
+  const f = (c, k) => ({ formula: `SUM(${c}5:${c}16)`, result: somme(k) });
+  const rt = ws.addRow(['TOTAL', f('B', 'n'), f('C', 'ttc'), f('D', 'tva'), f('E', 'ht'), f('F', 'cout'), f('G', 'rp'), f('H', 'of')]);
+  [3, 4, 5, 6, 7, 8].forEach(i => rt.getCell(i).numFmt = XL.euro); xlTotal(rt);
+  xlBordures(ws);
+  ws.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+  await envoyerClasseur(wb, `Pertes_${annee}_annuel.xlsx`);
+}
+
+async function envoyerClasseur(wb, nom) {
+  exporterBinaire(nom, await wb.xlsx.writeBuffer(), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+}
+
+/* ======================= ENVOI DES FICHIERS ======================= */
+function enBase64(buf) {
+  const b = new Uint8Array(buf); let s = '';
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+function telecharger(nom, blob) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = nom; document.body.appendChild(a); a.click(); a.remove(); toast('Fichier téléchargé');
+}
+function exporterBinaire(nom, buf, mime) {
+  if (window.AndroidBridge && window.AndroidBridge.exportBase64) {
+    const r = window.AndroidBridge.exportBase64(nom, mime, enBase64(buf));
+    if (r !== 'ok') alert(r);
+    return;
+  }
+  telecharger(nom, new Blob([buf], { type: mime }));
+}
 function exporter(nom, contenu, mime = 'text/csv') {
   if (window.AndroidBridge && window.AndroidBridge.exportFile) {
     const r = window.AndroidBridge.exportFile(nom, mime, contenu);
     if (r !== 'ok') alert(r);
     return;
   }
-  // Navigateur : téléchargement classique
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([contenu], { type: mime + ';charset=utf-8' }));
-  a.download = nom; document.body.appendChild(a); a.click(); a.remove();
-  toast('Fichier téléchargé');
+  telecharger(nom, new Blob([contenu], { type: mime + ';charset=utf-8' }));
+}
+async function lancer(bouton, fn) {
+  const avant = bouton.innerHTML; bouton.disabled = true; bouton.innerHTML = '⏳ Préparation du fichier…';
+  try { await fn(); } catch (e) { alert("Erreur pendant l'export : " + e.message); }
+  finally { bouton.disabled = false; bouton.innerHTML = avant; }
 }
 
 $('#fichierImport').onchange = async ev => {
