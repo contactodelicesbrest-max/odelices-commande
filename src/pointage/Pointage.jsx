@@ -3,7 +3,7 @@ import { listen, read, write, patch, del, seedIfEmpty } from "./db.js";
 import {
   JOURS, JOURS_COURTS, MOIS, iso, parseIso, addDays, mondayOf, weekLabel, fmtDate,
   normWeek, emptyWeek, dayMinutes, dayMinutesRaw, weekMinutes, fmtH, mondaysOfMonth, ABSENCES,
-  ymOf, parseYm, monthLabel, addMonths, defaultSignMonth, inMonth, mergeWeek,
+  ymOf, parseYm, monthLabel, addMonths, defaultSignMonth, inMonth, mergeWeek, withType, sameWeek,
 } from "./time.js";
 import { buildMonth, exportExcel, exportPdf, parsePlanningFile, buildWeekRecap, weekRecapText, weekRecapPdfBlob, weekRecapName, saveFile } from "./exports.js";
 import { Capacitor } from "@capacitor/core";
@@ -23,6 +23,7 @@ export default function Pointage() {
   const [employes, setEmployes] = useState({});
   const [config, setConfig] = useState({ pinGerant: "1234" });
   const [planning, setPlanning] = useState({});
+  const [planningType, setPlanningType] = useState({});
   const [pointages, setPointages] = useState({});
   const [screen, setScreen] = useState({ name: "home" });
   const [ym, setYm] = useState(defaultSignMonth());
@@ -36,7 +37,8 @@ export default function Pointage() {
       .finally(() => setReady(true));
     const u1 = listen("employes", (v) => setEmployes(v || {}));
     const u2 = listen("config", (v) => v && setConfig(v));
-    return () => { u1(); u2(); };
+    const u3 = listen("planningType", (v) => setPlanningType(v || {}));
+    return () => { u1(); u2(); u3(); };
   }, []);
 
   useEffect(() => {
@@ -80,7 +82,8 @@ export default function Pointage() {
       {screen.name === "gerant" && (
         <Gerant
           week={week} setWeek={setWeek} employes={employes} sorted={sorted}
-          planning={planning} pointages={pointages} config={config}
+          planning={withType(planning, planningType)} planningRaw={planning} planningType={planningType}
+          pointages={pointages} config={config}
           ym={ym} setYm={setYm} monthData={monthData}
           onBack={() => setScreen({ name: "home" })}
         />
@@ -115,18 +118,23 @@ function useMonthData(ym) {
   useEffect(() => {
     const { year, month } = parseYm(ym);
     const mondays = mondaysOfMonth(year, month);
-    const acc = { ym, year, month, mondays, planning: {}, pointages: {}, signatures: {} };
+    const acc = { ym, year, month, mondays, raw: {}, type: {}, pointages: {}, signatures: {} };
     let count = 0;
-    const total = mondays.length * 2 + 1;
-    const push = () => setData({ ...acc, planning: { ...acc.planning }, pointages: { ...acc.pointages }, loaded: count >= total });
+    const total = mondays.length * 2 + 2;
+    const push = () => {
+      const planning = {};
+      mondays.forEach((w) => (planning[w] = withType(acc.raw[w], acc.type)));
+      setData({ ...acc, planning, pointages: { ...acc.pointages }, loaded: count >= total });
+    };
     const seen = new Set();
     const mark = (k) => { if (!seen.has(k)) { seen.add(k); count++; } };
     const unsubs = [];
     mondays.forEach((w) => {
-      unsubs.push(listen(`planning/${w}`, (v) => { acc.planning[w] = v || {}; mark("p" + w); push(); }));
+      unsubs.push(listen(`planning/${w}`, (v) => { acc.raw[w] = v || {}; mark("p" + w); push(); }));
       unsubs.push(listen(`pointages/${w}`, (v) => { acc.pointages[w] = v || {}; mark("t" + w); push(); }));
     });
     unsubs.push(listen(`signatures/${ym}`, (v) => { acc.signatures = v || {}; mark("s"); push(); }));
+    unsubs.push(listen("planningType", (v) => { acc.type = v || {}; mark("type"); push(); }));
     return () => unsubs.forEach((u) => u());
   }, [ym]);
   return data;
@@ -216,7 +224,7 @@ function Home({ ym, setYm, employes, monthData, onPick, onGerant }) {
 }
 
 // =====================================================================
-function HoursEditor({ week, days, onChange, readOnly, compare, onlyMonth }) {
+function HoursEditor({ week, days, onChange, readOnly, compare, onlyMonth, noDates }) {
   const m = parseIso(week);
   const copy = () => days.map((d) => ({ m: { ...d.m }, s: { ...d.s }, abs: d.abs || "" }));
   const set = (i, slot, key, val) => {
@@ -248,8 +256,8 @@ function HoursEditor({ week, days, onChange, readOnly, compare, onlyMonth }) {
         return (
           <div key={i} className={`hours-row ${min || d.abs ? "" : "off"}`}>
             <span className="h-day">
-              {JOURS_COURTS[i]}<small>{fmtDate(addDays(m, i))}</small>
-              {!readOnly && (
+              {noDates ? JOURS[i] : <>{JOURS_COURTS[i]}<small>{fmtDate(addDays(m, i))}</small></>}
+              {!readOnly && !noDates && (
                 <select className="abs-sel" value={d.abs} onChange={(e) => setAbs(i, e.target.value)}>
                   <option value="">Travail</option>
                   {Object.entries(ABSENCES).map(([k, a]) => <option key={k} value={k}>{a.court}</option>)}
@@ -487,30 +495,19 @@ function Suivi({ ym, setYm, sorted, monthData }) {
   );
 }
 
-function PlanningTab({ week, setWeek, employes, sorted, planning }) {
+function PlanningTab({ week, setWeek, employes, sorted, planning, planningRaw, planningType }) {
   const [sel, setSel] = useState(sorted[0]?.[0] || "");
+  const [mode, setMode] = useState("type"); // "type" = toutes les semaines, "week" = une semaine précise
   const [msg, setMsg] = useState("");
-  const days = normWeek(planning[sel]?.days);
-
   const flash = (t) => { setMsg(t); setTimeout(() => setMsg(""), 4000); };
 
-  const saveDays = (d) => write(`planning/${week}/${sel}`, { days: d });
+  const typeDays = normWeek(planningType[sel]?.days);
+  const weekDays = normWeek(planning[sel]?.days);
+  const isException = !!planningRaw[sel];
 
-  const copyToWeeks = async (targets, label) => {
-    const src = await read(`planning/${week}`);
-    if (!src) return flash("Cette semaine n'a pas de planning à copier.");
-    const existing = (await Promise.all(targets.map((t) => read(`planning/${t}`)))).some(Boolean);
-    if (existing && !confirm(`Des horaires existent déjà pour ${label}. Les remplacer ?`)) return;
-    const upd = {};
-    targets.forEach((t) => (upd[t] = src));
-    await patch("planning", upd);
-    flash(`Horaires copiés sur ${label} (${targets.length} semaine${targets.length > 1 ? "s" : ""}).`);
-  };
-
-  const m = parseIso(week);
-  const nextMonthDate = new Date(m.getFullYear(), m.getMonth() + 1, 1);
-  const nextMonthWeeks = mondaysOfMonth(nextMonthDate.getFullYear(), nextMonthDate.getMonth()).filter((w) => w > week);
-  const nextMonthName = `${MOIS[nextMonthDate.getMonth()]} ${nextMonthDate.getFullYear()}`;
+  const saveType = (d) => write(`planningType/${sel}`, { days: d.map(({ abs, ...x }) => x) });
+  const saveWeek = (d) => write(`planning/${week}/${sel}`, { days: d });
+  const backToType = () => del(`planning/${week}/${sel}`);
 
   const onImport = async (ev) => {
     const file = ev.target.files?.[0];
@@ -521,23 +518,34 @@ function PlanningTab({ week, setWeek, employes, sorted, planning }) {
       const mons = Object.keys(weeks).sort();
       if (!mons.length) return flash("Aucune semaine trouvée dans ce fichier.");
       const emps = { ...employes };
-      const upd = {};
+      const parWeek = {};
       mons.forEach((mon) => {
-        upd[mon] = {};
+        parWeek[mon] = {};
         weeks[mon].forEach(({ nom, prenom, days }) => {
-          let id = Object.keys(emps).find(
-            (k) => slug(emps[k].nom) === slug(nom) && slug(emps[k].prenom) === slug(prenom)
-          );
+          let id = Object.keys(emps).find((k) => slug(emps[k].nom) === slug(nom) && slug(emps[k].prenom) === slug(prenom));
           if (!id) {
             id = slug(`${nom}_${prenom}`);
             emps[id] = { nom: nom.toUpperCase(), prenom, pin: "", contrat: "" };
           }
-          upd[mon][id] = { days };
+          parWeek[mon][id] = { days };
         });
       });
       await write("employes", emps);
-      await patch("planning", upd);
-      flash(`Planning importé : ${mons.length} semaine(s), du ${fmtDate(parseIso(mons[0]))} au ${fmtDate(addDays(parseIso(mons[mons.length - 1]), 6))}.`);
+      const commeType = confirm("Utiliser ce planning comme SEMAINE TYPE (répétée toutes les semaines) ?\n\nOK = semaine type · Annuler = seulement pour les semaines du fichier");
+      if (commeType) {
+        const type = { ...planningType };
+        Object.entries(parWeek[mons[0]]).forEach(([id, v]) => (type[id] = v));
+        await write("planningType", type);
+        const upd = {};
+        mons.slice(1).forEach((mon) => Object.entries(parWeek[mon]).forEach(([id, v]) => {
+          if (!sameWeek(v.days, type[id]?.days)) upd[`${mon}/${id}`] = v;
+        }));
+        if (Object.keys(upd).length) await patch("planning", upd);
+        flash("Semaine type mise à jour." + (Object.keys(upd).length ? ` ${Object.keys(upd).length} semaine(s) différente(s) gardée(s) à part.` : ""));
+      } else {
+        await patch("planning", parWeek);
+        flash(`Planning importé pour ${mons.length} semaine(s), du ${fmtDate(parseIso(mons[0]))} au ${fmtDate(addDays(parseIso(mons[mons.length - 1]), 6))}.`);
+      }
     } catch (e) {
       flash("Import impossible : " + e.message);
     }
@@ -545,36 +553,44 @@ function PlanningTab({ week, setWeek, employes, sorted, planning }) {
 
   return (
     <>
-      <WeekNav week={week} setWeek={setWeek} />
-
       <div className="chips">
         {sorted.map(([id, e]) => (
           <button key={id} className={`chip ${sel === id ? "chip-on" : ""}`} onClick={() => setSel(id)}>{nomComplet(e)}</button>
         ))}
       </div>
 
-      {sel && (
+      <div className="seg">
+        <button className={mode === "type" ? "seg-on" : ""} onClick={() => setMode("type")}>🔁 Semaine type<small>toutes les semaines</small></button>
+        <button className={mode === "week" ? "seg-on" : ""} onClick={() => setMode("week")}>📅 Une semaine précise<small>congé, changement…</small></button>
+      </div>
+
+      {sel && mode === "type" && (
         <>
-          <HoursEditor week={week} days={days} onChange={saveDays} />
-          <p className="small">Total prévu : <b className="gold">{fmtH(weekMinutes(days))}</b> · les modifications sont enregistrées automatiquement.</p>
-          <button className="link-btn" onClick={() => confirm("Vider le planning de ce salarié pour cette semaine ?") && saveDays(emptyWeek())}>Vider la semaine</button>
+          <p className="small">Ces horaires se répètent <b>automatiquement toutes les semaines</b>, sans rien recopier. Pour une semaine différente (congés, échange…), passe sur « Une semaine précise ».</p>
+          <HoursEditor week={week} days={typeDays} onChange={saveType} noDates />
+          <p className="small">Total par semaine : <b className="gold">{fmtH(weekMinutes(typeDays))}</b> · enregistré automatiquement.</p>
+        </>
+      )}
+
+      {sel && mode === "week" && (
+        <>
+          <WeekNav week={week} setWeek={setWeek} />
+          {isException ? (
+            <div className="alert">
+              ✏️ Semaine modifiée à part (différente de la semaine type).
+              <button className="link-btn" onClick={() => confirm("Remettre la semaine type pour cette semaine ?") && backToType()}>Revenir à la semaine type</button>
+            </div>
+          ) : (
+            <div className="alert ok">🔁 Cette semaine suit la semaine type. Une modification ici ne change que cette semaine.</div>
+          )}
+          <HoursEditor week={week} days={weekDays} onChange={saveWeek} />
+          <p className="small">Total prévu : <b className="gold">{fmtH(weekMinutes(weekDays))}</b> · enregistré automatiquement.</p>
         </>
       )}
 
       <div className="card">
-        <b>Recopier les horaires</b>
-        <p className="muted small">Copie le planning de cette semaine (tous les salariés).</p>
-        <button className="primary-btn full" onClick={() => copyToWeeks([iso(addDays(m, 7))], "la semaine suivante")}>
-          → Semaine suivante
-        </button>
-        <button className="primary-btn full mt" onClick={() => copyToWeeks(nextMonthWeeks, nextMonthName)}>
-          → Tout le mois de {nextMonthName} (mêmes horaires)
-        </button>
-      </div>
-
-      <div className="card">
         <b>Importer un planning Excel</b>
-        <p className="muted small">Même modèle que « Planning nouveau model » : un onglet par semaine (année en A1, n° de semaine en B2).</p>
+        <p className="muted small">Même modèle que « Planning nouveau model » : un onglet par semaine (année en A1, n° de semaine en B2). Tu pourras choisir d'en faire la semaine type.</p>
         <label className="ghost-btn file-btn">
           Choisir le fichier .xlsx
           <input type="file" accept=".xlsx,.xls" onChange={onImport} hidden />
@@ -600,8 +616,9 @@ function ExportTab({ employes, week, config }) {
       const mondays = mondaysOfMonth(year, month);
       const planning = {};
       const pointages = {};
+      const type = await read("planningType");
       await Promise.all(mondays.map(async (w) => {
-        planning[w] = await read(`planning/${w}`);
+        planning[w] = withType(await read(`planning/${w}`), type);
         pointages[w] = await read(`pointages/${w}`);
       }));
       const signatures = await read(`signatures/${ym}`);

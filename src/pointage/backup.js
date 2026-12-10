@@ -5,7 +5,7 @@
 //  - Pointage_<Mois>_<Année>.xlsx : export comptable du mois en cours et du mois précédent, tenu à jour
 import { Capacitor } from "@capacitor/core";
 import { readAll, writeAll } from "./db.js";
-import { iso, mondaysOfMonth } from "./time.js";
+import { iso, mondaysOfMonth, withType } from "./time.js";
 import { buildMonth, excelBlob, excelName, saveFile, buildWeekRecap, weekRecapPdfBlob, weekRecapName } from "./exports.js";
 import { addDays, mondayOf } from "./time.js";
 
@@ -72,7 +72,7 @@ async function doBackup() {
       const planning = {};
       const pointages = {};
       mondaysOfMonth(year, month).forEach((w) => {
-        planning[w] = data.planning?.[w] || null;
+        planning[w] = withType(data.planning?.[w], data.planningType);
         pointages[w] = data.pointages?.[w] || null;
       });
       const m = buildMonth({ year, month, employes: data.employes || {}, planning, pointages, signatures: data.signatures?.[`${year}-${String(month + 1).padStart(2, "0")}`], config: data.config });
@@ -84,7 +84,7 @@ async function doBackup() {
     const weeks = [iso(addDays(mondayOf(now), -7))];
     if ([6, 0].includes(now.getDay())) weeks.push(iso(mondayOf(now)));
     for (const mon of weeks) {
-      const r = buildWeekRecap({ mon, employes: data.employes || {}, planning: data.planning?.[mon], pointages: data.pointages?.[mon], config: data.config });
+      const r = buildWeekRecap({ mon, employes: data.employes || {}, planning: withType(data.planning?.[mon], data.planningType), pointages: data.pointages?.[mon], config: data.config });
       const b64r = await blobToBase64(weekRecapPdfBlob(r));
       await Filesystem.writeFile({ path: `${FOLDER}/Recaps/${weekRecapName(mon)}`, data: b64r, directory: Directory.Documents, recursive: true });
     }

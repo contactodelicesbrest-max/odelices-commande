@@ -86,10 +86,10 @@ Appli séparée pour que chaque salarié **vérifie et signe ses heures une fois
 
 **Gérant** (bouton ⚙ Gérant, code par défaut **1234**, à changer dans l'onglet *Salariés*) :
 - **Suivi** (par mois) : qui a signé ou non, détail des heures, signature. Bouton « Déverrouiller » si un salarié doit corriger.
-- **Planning** : modifier les horaires prévus de chaque salarié.
-  - **→ Semaine suivante** : recopie les horaires de la semaine affichée sur la semaine d'après.
-  - **→ Tout le mois de …** : recopie les horaires de la semaine affichée sur **toutes les semaines du mois suivant** (mêmes horaires).
-  - **Importer un planning Excel** : même modèle que « Planning nouveau model » (un onglet par semaine, année en A1, n° de semaine en B2).
+- **Planning** :
+  - **🔁 Semaine type** : les horaires habituels de chaque salarié, **répétés automatiquement toutes les semaines, pour toujours** (rien à recopier).
+  - **📅 Une semaine précise** : pour changer une seule semaine (congés, échange, extra…). Cette semaine devient une exception ; bouton « Revenir à la semaine type » pour annuler.
+  - **Importer un planning Excel** : même modèle que « Planning nouveau model » (un onglet par semaine, année en A1, n° de semaine en B2), avec le choix d'en faire la semaine type.
 - **Export compta** : choisir le mois →
   - **Excel** : récap des heures par salarié et par semaine + total du mois (jour par jour, les semaines à cheval sur 2 mois sont coupées), détail de chaque jour, état des signatures.
   - **PDF** : feuille d'heures du mois par salarié, avec sa signature en bas (preuve en cas de contrôle).

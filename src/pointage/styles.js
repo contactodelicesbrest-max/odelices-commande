@@ -52,6 +52,10 @@ html, body { margin:0; background: var(--bg); }
 .recap-day { background: var(--raised); border-radius: 8px; padding: 6px 2px; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 12px; }
 .recap-day.off { opacity: .45; }
 .recap-day small { color: var(--muted); font-size: 10.5px; }
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 12px 0; }
+.seg button { background: var(--panel); border: 1px solid var(--border); color: var(--muted); border-radius: 12px; padding: 10px 6px; font-weight: 700; font-size: 14px; display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer; }
+.seg button small { font-weight: 400; font-size: 11px; }
+.seg .seg-on { background: var(--sea); border-color: var(--sea); color: #fff; }
 .h-slot { display:flex; flex-direction:column; gap: 4px; }
 .h-tot { text-align:right; font-weight: 700; font-size: 13px; display:flex; flex-direction:column; }
 .h-tot small { font-size: 11px; } .plus { color: #6fd08a; } .minus { color: #ff8a73; }

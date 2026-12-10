@@ -178,3 +178,40 @@ export function mergeWeek(planDays, ptDays) {
   const pt = normWeek(ptDays);
   return pl.map((d, i) => (ptDays[i] ? pt[i] : d));
 }
+
+// ---------- Semaine type ----------
+
+/**
+ * Planning effectif d'une semaine : la « semaine type » (qui se répète toutes les semaines)
+ * sauf pour les salariés dont cette semaine a été modifiée à part (exception).
+ */
+export function withType(weekPlanning, planningType) {
+  return { ...(planningType || {}), ...(weekPlanning || {}) };
+}
+
+export const sameWeek = (a, b) => JSON.stringify(normWeek(a)) === JSON.stringify(normWeek(b));
+
+/**
+ * Conversion des anciens plannings semaine par semaine vers la semaine type (fonction pure, testable).
+ * type = planning le plus récent (jusqu'à cette semaine) de chaque salarié ; upd = semaines identiques à supprimer.
+ */
+export function planToType({ employes, planning, type, today, fallback }) {
+  let t = type;
+  if (!t) {
+    t = {};
+    const weeks = Object.keys(planning || {}).sort();
+    const passees = weeks.filter((w) => w <= today);
+    Object.keys(employes || {}).forEach((id) => {
+      const w = [...passees].reverse().find((x) => planning[x]?.[id]) || [...weeks].reverse().find((x) => planning[x]?.[id]);
+      const src = w ? planning[w][id] : fallback?.[id];
+      if (src) t[id] = { days: normWeek(src.days).map(({ abs, ...d }) => d) };
+    });
+  }
+  const upd = {};
+  Object.entries(planning || {}).forEach(([w, emps]) =>
+    Object.entries(emps || {}).forEach(([id, v]) => {
+      if (t[id] && sameWeek(v?.days, t[id].days)) upd[`${w}/${id}`] = null;
+    })
+  );
+  return { type: t, upd };
+}
