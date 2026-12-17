@@ -343,6 +343,13 @@ const VUES = {
       <button class="btn r" id="exPdf">📄 Rapport PDF du mois<small>clair et facile à lire : chiffres clés, tableaux, détail jour par jour</small></button>
       <button class="btn n" id="exXlsx">📊 Fichier Excel du mois<small>pour le comptable : onglet Résumé + onglet Détail avec totaux</small></button>
       <button class="btn j" id="exAnnee">🗓️ Excel de l'année ${mois.slice(0, 4)}<small>un total par mois</small></button>
+      <div class="carte" style="margin-top:8px"><h3>🧾 Ticket pour imprimante thermique</h3>
+        <p class="note">Récapitulatif de ${nomMois(mois)} au format ticket de caisse. Choisissez la largeur de votre rouleau :</p>
+        <div class="row2">
+          <button class="btn n" id="tk80" style="margin:0">🖨️ Rouleau 80 mm</button>
+          <button class="btn n" id="tk58" style="margin:0">🖨️ Rouleau 58 mm</button>
+        </div>
+      </div>
       <button class="btn b" id="exCsv" style="font-size:14px;padding:10px">Format brut CSV<small>seulement si un logiciel comptable le demande</small></button>
       <div class="carte" style="margin-top:16px"><h3>Sauvegarde</h3>
         <p class="note">Les données restent sur cette tablette. Faites une sauvegarde régulièrement (et avant de changer d'appareil).</p>
@@ -353,6 +360,8 @@ const VUES = {
     $('#exPdf').onclick = e => { if (!vide()) lancer(e.currentTarget, () => exportPdf(l)); };
     $('#exXlsx').onclick = e => { if (!vide()) lancer(e.currentTarget, () => exportExcel(l)); };
     $('#exAnnee').onclick = e => lancer(e.currentTarget, () => exportExcelAnnee(mois.slice(0, 4)));
+    $('#tk80').onclick = e => lancer(e.currentTarget, () => imprimerTicket(l, 80));
+    $('#tk58').onclick = e => lancer(e.currentTarget, () => imprimerTicket(l, 58));
     $('#exCsv').onclick = () => { if (!vide()) exporter(`Pertes_${mois}_brut.csv`, csvDetail(l)); };
     $('#exBackup').onclick = () => exporter(`ODelices_pertes_sauvegarde_${auj()}.json`,
       JSON.stringify({ app: 'odelices-pertes', version: 1, date: new Date().toISOString(), produits, pertes, reglages }, null, 1), 'application/json');
@@ -814,6 +823,125 @@ async function exportExcelAnnee(annee) {
 
 async function envoyerClasseur(wb, nom) {
   exporterBinaire(nom, await wb.xlsx.writeBuffer(), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+}
+
+/* ======================= TICKET IMPRIMANTE THERMIQUE ======================= */
+// Ticket noir et blanc, largeur 80 mm ou 58 mm, hauteur ajustée au contenu.
+async function ticketPdf(l, largeur) {
+  await chargerLib('lib/jspdf.umd.min.js');
+  const { jsPDF } = window.jspdf;
+  const etroit = largeur < 70;
+  const M = etroit ? 2 : 4, W = largeur, X2 = W - M;
+  const fs = etroit ? 7.5 : 9;            // taille du texte normal
+  const lh = fs * 0.42;                   // hauteur de ligne en mm
+  const e2 = n => num(n).replace(/[\u202f\u00a0]/g, ' ');
+  const R = recap(l);
+  const tri = o => Object.entries(o).sort((a, b) => (b[1].ttc + b[1].cout) - (a[1].ttc + a[1].cout));
+
+  const dessiner = doc => {
+    let y = M + 3;
+    const t = (txt, opt = {}) => {
+      doc.setFont('helvetica', opt.gras ? 'bold' : 'normal'); doc.setFontSize(opt.taille || fs);
+      const lignes = doc.splitTextToSize(String(txt), (opt.larg || (W - 2 * M)));
+      doc.text(lignes, opt.centre ? W / 2 : M, y, { align: opt.centre ? 'center' : 'left' });
+      return lignes.length;
+    };
+    const ligne = (gauche, droite, opt = {}) => {   // libellé à gauche, montant à droite
+      doc.setFont('helvetica', opt.gras ? 'bold' : 'normal'); doc.setFontSize(opt.taille || fs);
+      const ld = doc.getTextWidth(droite) + 2;
+      const lignes = doc.splitTextToSize(gauche, W - 2 * M - ld);
+      doc.text(lignes, M + (opt.retrait || 0), y);
+      doc.text(droite, X2, y, { align: 'right' });
+      y += lignes.length * lh * ((opt.taille || fs) / fs) + 0.6;
+    };
+    const saut = (n = 1) => { y += lh * n; };
+    const trait = (epais = false) => { y += 0.5; doc.setLineWidth(epais ? 0.5 : 0.2); doc.setLineDashPattern(epais ? [] : [0.8, 0.8], 0);
+      doc.line(M, y, X2, y); doc.setLineDashPattern([], 0); y += lh + 0.5; };
+    const titre = txt => { t(txt, { gras: true, taille: fs + 1 }); y += lh + 1.2; };
+
+    // En-tête
+    y += t(reglages.etab.toUpperCase(), { gras: true, taille: fs + 5, centre: true }) * lh * 1.5 + 1;
+    y += t('PERTES DU MOIS', { gras: true, taille: fs + 2, centre: true }) * lh * 1.2 + 0.5;
+    y += t(nomMois(mois).toUpperCase(), { gras: true, taille: fs + 2, centre: true }) * lh * 1.2 + 0.5;
+    y += t(`du ${dateFr(mois + '-01')} au ${dateFr(mois + '-' + dernierJour(mois))}`, { centre: true }) * lh;
+    trait(true);
+
+    // Chiffres clés
+    ligne('VALEUR PERDUE (vente TTC)', e2(R.total.ttc) + ' €', { gras: true, taille: fs + 1 });
+    ligne('COÛT RÉEL (hors TVA)', e2(R.total.cout) + ' €', { gras: true, taille: fs + 1 });
+    ligne('NOMBRE DE PERTES', String(l.length), { gras: true, taille: fs + 1 });
+    trait(true);
+
+    if (!l.length) { y += t('Aucune perte enregistrée ce mois-ci.', { centre: true }) * lh; trait(); }
+    else {
+      // Par catégorie
+      titre('PAR CATÉGORIE');
+      for (const [k, x] of tri(R.parCat)) ligne(`${k} (x${String(r2(x.qte)).replace('.', ',')})`, x.ttc ? e2(x.ttc) : e2(x.cout) + '*');
+      trait();
+      // Par motif
+      titre('PAR MOTIF');
+      for (const [k, x] of tri(R.parMotif)) ligne(`${k} (x${String(r2(x.qte)).replace('.', ',')})`, x.ttc ? e2(x.ttc) : e2(x.cout) + '*');
+      trait();
+      // TVA
+      titre('TVA (valeur de vente)');
+      for (const [k, x] of Object.entries(R.parTva).filter(([, x]) => x.ttc).sort((a, b) => +a[0] - +b[0])) {
+        ligne(`Taux ${String(k).replace('.', ',')} %`, e2(x.ttc) + ' TTC', { gras: true });
+        ligne('HT', e2(x.ht), { retrait: 3 }); ligne('TVA', e2(x.tva), { retrait: 3 });
+      }
+      ligne('TOTAL TTC', e2(R.total.ttc) + ' €', { gras: true });
+      trait();
+      // Détail
+      titre('DÉTAIL JOUR PAR JOUR');
+      const lt = [...l].sort((a, b) => a.date.localeCompare(b.date) || a.ts - b.ts);
+      let jour = '';
+      for (const e of lt) {
+        if (e.date !== jour) {
+          if (jour) saut(0.4);
+          jour = e.date;
+          const tj = lt.filter(x => x.date === jour).reduce((s, x) => s + valeur(x).ttc + (x.prix ? 0 : valeur(x).cout), 0);
+          ligne(new Date(jour + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'short', day: '2-digit', month: '2-digit' }).toUpperCase(), e2(tj), { gras: true });
+        }
+        const v = valeur(e);
+        ligne(`${qteTxt(e.qte, e)} x ${nomLigne(e)}`, e.prix ? e2(v.ttc) : e2(v.cout) + '*', { retrait: 1 });
+        doc.setFont('helvetica', 'italic'); doc.setFontSize(fs - 1.5);
+        const ss = doc.splitTextToSize(e.motif + (e.note ? ' - ' + e.note : ''), W - 2 * M - 4);
+        doc.text(ss, M + 4, y - 0.2); y += ss.length * lh * 0.85 + 1.2;
+      }
+      trait(true);
+      ligne('TOTAL VENTE TTC', e2(R.total.ttc) + ' €', { gras: true, taille: fs + 1 });
+      ligne('TOTAL COÛT RÉEL', e2(R.total.cout) + ' €', { gras: true, taille: fs + 1 });
+      saut(0.5);
+      doc.setFont('helvetica', 'italic'); doc.setFontSize(fs - 1.5);
+      const n = doc.splitTextToSize('* matière première : montant = coût d\'achat HT.' +
+        (R.nbEstime ? ` Coût réel estimé à ${reglages.tauxCout} % du prix HT si non renseigné.` : ''), W - 2 * M);
+      doc.text(n, M, y); y += n.length * lh * 0.85;
+    }
+    trait();
+    y += t('Imprimé le ' + new Date().toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }), { centre: true }) * lh;
+    saut(2.5);
+    ligne('Visa responsable :', '______________');
+    saut(5);
+    return y;
+  };
+
+  // 1er passage pour mesurer la hauteur, 2e passage pour la page à la bonne taille
+  const mesure = new jsPDF({ unit: 'mm', format: [W, 3000] });
+  const h = Math.ceil(dessiner(mesure)) + 2;
+  const doc = new jsPDF({ unit: 'mm', format: [W, h], orientation: h > W ? 'portrait' : 'landscape' });
+  dessiner(doc);
+  return doc;
+}
+
+async function imprimerTicket(l, largeur) {
+  const doc = await ticketPdf(l, largeur);
+  const nom = `Ticket_pertes_${mois}_${largeur}mm.pdf`;
+  const buf = doc.output('arraybuffer');
+  if (window.AndroidBridge && window.AndroidBridge.printPdf) {
+    const r = window.AndroidBridge.printPdf(nom, enBase64(buf));
+    if (r !== 'ok') alert(r);
+    return;
+  }
+  telecharger(nom, new Blob([buf], { type: 'application/pdf' }));
 }
 
 /* ======================= ENVOI DES FICHIERS ======================= */

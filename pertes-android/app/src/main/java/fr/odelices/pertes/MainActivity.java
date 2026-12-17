@@ -7,6 +7,13 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.CancellationSignal;
+import android.os.ParcelFileDescriptor;
+import android.print.PageRange;
+import android.print.PrintAttributes;
+import android.print.PrintDocumentAdapter;
+import android.print.PrintDocumentInfo;
+import android.print.PrintManager;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
@@ -113,6 +120,42 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String exportBase64(String fileName, String mimeType, String base64) {
             return exportBytes(fileName, mimeType, Base64.decode(base64, Base64.DEFAULT));
+        }
+
+        /** Ouvre la fenêtre d'impression Android (imprimante thermique, Wi-Fi, Bluetooth…). */
+        @JavascriptInterface
+        public String printPdf(String fileName, String base64) {
+            final byte[] pdf = Base64.decode(base64, Base64.DEFAULT);
+            runOnUiThread(() -> {
+                PrintManager pm = (PrintManager) getSystemService(PRINT_SERVICE);
+                PrintDocumentAdapter adapter = new PrintDocumentAdapter() {
+                    @Override
+                    public void onLayout(PrintAttributes oldA, PrintAttributes newA, CancellationSignal cancel,
+                                         LayoutResultCallback cb, Bundle extras) {
+                        if (cancel.isCanceled()) { cb.onLayoutCancelled(); return; }
+                        cb.onLayoutFinished(new PrintDocumentInfo.Builder(fileName)
+                                .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT).build(), true);
+                    }
+
+                    @Override
+                    public void onWrite(PageRange[] pages, ParcelFileDescriptor dest, CancellationSignal cancel,
+                                        WriteResultCallback cb) {
+                        try (OutputStream os = new FileOutputStream(dest.getFileDescriptor())) {
+                            os.write(pdf);
+                            cb.onWriteFinished(new PageRange[]{PageRange.ALL_PAGES});
+                        } catch (Exception e) {
+                            cb.onWriteFailed(e.getMessage());
+                        }
+                    }
+                };
+                try {
+                    pm.print(fileName, adapter, null);
+                } catch (Exception e) {
+                    // Pas de service d'impression : on propose d'ouvrir / partager le PDF
+                    exportBytes(fileName, "application/pdf", pdf);
+                }
+            });
+            return "ok";
         }
 
         private String exportBytes(String fileName, String mimeType, byte[] bytes) {

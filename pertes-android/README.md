@@ -12,7 +12,7 @@ et sortir un export comptable.
 - **Saisie** : choisir la catégorie, toucher le produit, quantité, motif → Enregistrer.
 - **Liste** : pertes du mois, jour par jour (✕ pour supprimer une erreur).
 - **Bilan** : totaux par catégorie, motif, produit et taux de TVA.
-- **Export** : rapport PDF du mois (facile à lire), fichier Excel du mois (onglets Résumé + Détail), Excel annuel, et CSV brut si besoin.
+- **Export** : rapport PDF du mois (facile à lire), fichier Excel du mois (onglets Résumé + Détail), Excel annuel, ticket pour imprimante thermique (80 ou 58 mm), et CSV brut si besoin.
   Fichiers enregistrés dans `Téléchargements/ODelices` + menu de partage (mail au comptable…).
 - **Réglages** : modifier prix, coûts de revient HT, ajouter/supprimer des produits.
 
